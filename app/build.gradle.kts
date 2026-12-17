@@ -51,6 +51,9 @@ android {
       signingConfig = signingConfigs.getByName("release")
     }
     debug {
+      // Separate package id so the self-built APK installs next to the AI Studio build
+      // instead of failing with "App not installed" (same id, different signing key).
+      applicationIdSuffix = ".debug"
       // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
       // AI Studio.
       signingConfig = signingConfigs.getByName("debugConfig")
@@ -66,6 +69,13 @@ android {
     buildConfig = true
   }
   testOptions { unitTests { isIncludeAndroidResources = true } }
+  // Guard Android 6.0 (minSdk 23) support: any call to an API newer than minSdk without a
+  // version check fails `lintDebug` (run in CI).
+  lint {
+    checkOnly += "NewApi"
+    abortOnError = true
+    checkReleaseBuilds = false
+  }
   dependenciesInfo {
     includeInApk = false
     includeInBundle = true

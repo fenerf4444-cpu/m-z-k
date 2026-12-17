@@ -98,8 +98,8 @@ class NewPipeExtractorEngine(
     private val streamProbe: StreamProbe = StreamProbe(okHttpClient)
 ) {
     private val fastClient: OkHttpClient = okHttpClient.newBuilder()
-        .connectTimeout(4, TimeUnit.SECONDS)
-        .readTimeout(6, TimeUnit.SECONDS)
+        .connectTimeout(8, TimeUnit.SECONDS)
+        .readTimeout(15, TimeUnit.SECONDS)
         .build()
 
     private data class CachedEntry(val stream: ResolvedStream, val cachedAtMs: Long)
@@ -116,7 +116,7 @@ class NewPipeExtractorEngine(
     private fun isTemporarilyBlocked(): Boolean = System.currentTimeMillis() < youtubeBlockedUntilMs
 
     private fun markBlocked() {
-        youtubeBlockedUntilMs = System.currentTimeMillis() + 3 * 60 * 1000L
+        youtubeBlockedUntilMs = System.currentTimeMillis() + 60 * 1000L
     }
 
     private fun ensureInitialized() {

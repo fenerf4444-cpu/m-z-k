@@ -51,7 +51,6 @@ class PlayerController(
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var player: ExoPlayer? = null
-    private var serviceStarted = false
     private var progressJob: Job? = null
     private var resolveJob: Job? = null
     private var retriedTrackId: String? = null
@@ -66,38 +65,46 @@ class PlayerController(
     private val _state = MutableStateFlow(PlaybackState())
     val state: StateFlow<PlaybackState> = _state.asStateFlow()
 
+    /**
+     * Always talks to the live shared player. If the playback service was destroyed (e.g. the
+     * app was swiped away while paused) the old ExoPlayer is released; holding on to it meant
+     * every later tap silently did nothing until the app process was killed.
+     */
     private fun ensurePlayer(): ExoPlayer {
-        val p = player ?: MelodiPlayerHolder.getOrCreate(context.applicationContext).also {
-            player = it
+        val live = MelodiPlayerHolder.getOrCreate(context.applicationContext)
+        val previous = player
+        if (previous !== live) {
+            previous?.removeListener(playerListener)
+            live.addListener(playerListener)
+            player = live
         }
-        p.removeListener(playerListener)
-        p.addListener(playerListener)
-        return p
+        return live
     }
 
     private fun ensurePlaybackServiceRunning() {
-        if (serviceStarted) return
+        if (MelodiPlaybackService.isRunning) return
         runCatching {
             context.applicationContext.startService(
                 Intent(context.applicationContext, MelodiPlaybackService::class.java)
             )
-            serviceStarted = true
         }
     }
 
+    /** Called when the UI becomes visible: refresh state immediately. */
     fun connect() {
         val p = ensurePlayer()
+        if (_state.value.currentTrack != null) ensurePlaybackServiceRunning()
         syncFromPlayer(p)
         startProgressLoop()
     }
 
-    fun disconnect() {
-        resolveJob?.cancel()
-        resolveJob = null
-        progressJob?.cancel()
-        progressJob = null
-        player?.removeListener(playerListener)
-    }
+    /**
+     * Called when the UI goes to the background. Playback, queue auto-advance, stream
+     * resolution and stall recovery must keep running, so nothing is torn down here
+     * (the previous version removed the player listener and cancelled the pending stream
+     * resolution, which stopped music in the background and broke "next track").
+     */
+    fun disconnect() = Unit
 
     fun playTrack(
         track: Track,
@@ -165,9 +172,7 @@ class PlayerController(
             if ((p.playbackState == Player.STATE_IDLE || p.currentMediaItem == null) && current != null) {
                 loadAndPlayIndex(_state.value.currentIndex.coerceAtLeast(0))
             } else {
-                MelodiPlayerHolder.requestAudioFocusBestEffort(context)
                 p.volume = 1.0f
-                p.playWhenReady = true
                 p.play()
             }
         }
@@ -257,6 +262,10 @@ class PlayerController(
             lastSkippedSegmentEndMs = -1L
         }
         bufferingStartedAtMs = 0L
+        // Start the MediaSession service now, while the request comes from a visible UI.
+        // Resolution can take many seconds; if the user backgrounds the app meanwhile,
+        // Android 8+ would refuse a plain startService() issued after resolving.
+        ensurePlaybackServiceRunning()
 
         resolveJob?.cancel()
         resolveJob = scope.launch {
@@ -290,8 +299,7 @@ class PlayerController(
             lastResolvedUrl = resolved.url
 
             val p = ensurePlayer()
-            ensurePlaybackServiceRunning()
-            MelodiPlayerHolder.requestAudioFocusBestEffort(context)
+            ensurePlaybackServiceRunning() // no-op if already started below
 
             val metadata = MediaMetadata.Builder()
                 .setTitle(track.title)
@@ -325,7 +333,6 @@ class PlayerController(
             if (resumePositionMs > 0L) {
                 p.seekTo(resumePositionMs)
             }
-            p.playWhenReady = true
             p.prepare()
             p.play()
             startProgressLoop()
@@ -409,14 +416,6 @@ class PlayerController(
             if (!playWhenReady) {
                 bufferingStartedAtMs = 0L
                 _state.update { it.copy(isBuffering = false) }
-            }
-        }
-
-        override fun onPlaybackSuppressionReasonChanged(playbackSuppressionReason: Int) {
-            val p = player ?: return
-            if (playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_NONE && p.playWhenReady) {
-                MelodiPlayerHolder.requestAudioFocusBestEffort(context)
-                p.play()
             }
         }
 
@@ -508,20 +507,21 @@ class PlayerController(
     }
 
     private fun startProgressLoop() {
-        progressJob?.cancel()
+        if (progressJob?.isActive == true) return
         progressJob = scope.launch {
             while (isActive) {
-                val p = player
+                val p = player?.takeIf { it === MelodiPlayerHolder.currentOrNull() }
                 if (p != null) {
                     val pos = p.currentPosition.coerceAtLeast(0L)
                     val dur = p.duration.takeIf { it > 0 } ?: _state.value.durationMs
                     val isStuckAtStart = p.playWhenReady &&
+                        p.playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_NONE &&
                         pos == 0L &&
                         (p.playbackState == Player.STATE_BUFFERING ||
                             (p.playbackState == Player.STATE_READY && !p.isPlaying))
 
                     if (isStuckAtStart && bufferingStartedAtMs > 0L &&
-                        System.currentTimeMillis() - bufferingStartedAtMs > 10_000L
+                        System.currentTimeMillis() - bufferingStartedAtMs > 15_000L
                     ) {
                         triggerRecoveryRetry(lastResolvedUrl)
                     } else if (p.isPlaying) {
@@ -562,7 +562,9 @@ class PlayerController(
                         }
                     }
                 }
-                delay(250)
+                // Fast ticks while something is happening, slow ticks when idle to save battery.
+                val busy = p != null && (p.isPlaying || p.playbackState == Player.STATE_BUFFERING)
+                delay(if (busy) 250L else 1_000L)
             }
         }
     }
