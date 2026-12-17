@@ -30,8 +30,8 @@ class InnerTubeMusicService(
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
 
     private val fastClient: OkHttpClient = okHttpClient.newBuilder()
-        .connectTimeout(4, TimeUnit.SECONDS)
-        .readTimeout(6, TimeUnit.SECONDS)
+        .connectTimeout(8, TimeUnit.SECONDS)
+        .readTimeout(12, TimeUnit.SECONDS)
         .build()
 
     @Volatile
@@ -40,7 +40,7 @@ class InnerTubeMusicService(
     @Volatile
     private var playerBlockedUntilMs: Long = 0L
 
-    private val blockCooldownMs = 3 * 60 * 1000L
+    private val blockCooldownMs = 60 * 1000L
 
     fun isSearchTemporarilyBlocked(): Boolean = System.currentTimeMillis() < searchBlockedUntilMs
 
@@ -405,10 +405,8 @@ class InnerTubeMusicService(
                     }.sortedByDescending { it.score }.take(3)
                 }
             }.getOrElse {
-                hardBlocks++
-                if (hardBlocks >= 2) {
-                    playerBlockedUntilMs = System.currentTimeMillis() + blockCooldownMs
-                }
+                // Timeouts / dropped connections on a flaky mobile network are not a YouTube block.
+                // Counting them used to switch the whole YouTube player off for minutes.
                 emptyList()
             }
 

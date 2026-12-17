@@ -129,31 +129,43 @@ class YouTubeMusicProvider(
         val expectedSec = track.durationMs / 1000L
 
         suspend fun resolveByVideoId(videoId: String, cacheKey: String): ResolvedStream? {
-            if (!isRetry) {
-                innerTube.resolvePlayerDirect(videoId, expectedSec)?.let { return it }
+            val innerTubeAttempt: suspend () -> ResolvedStream? = {
+                innerTube.resolvePlayerDirect(videoId, expectedSec)
             }
-            newPipeEngine.extractAudioByVideoId(
-                videoIdOrUrl = videoId,
-                cacheKey = cacheKey,
-                expectedDurationSec = expectedSec
-            )?.let { return it }
-
-            val fallback = pipedFallback.resolveBestAudioStream(videoId)
-            if (fallback?.url != null) {
-                val kbps = ((fallback.bitrate ?: 128_000) / 1000).coerceAtLeast(64)
-                val codec = fallback.codec?.uppercase() ?: fallback.format?.uppercase() ?: "AUDIO"
-                return ResolvedStream(
-                    url = fallback.url,
-                    qualityLabel = "$codec $kbps kbps",
-                    format = fallback.format ?: "m4a",
-                    isPreviewOnly = false,
-                    userAgent = NewPipeExtractorEngine.inferUserAgentFromUrl(fallback.url)
+            val newPipeAttempt: suspend () -> ResolvedStream? = {
+                newPipeEngine.extractAudioByVideoId(
+                    videoIdOrUrl = videoId,
+                    cacheKey = cacheKey,
+                    expectedDurationSec = expectedSec
                 )
             }
-            if (isRetry) {
-                innerTube.resolvePlayerDirect(videoId, expectedSec)?.let { return it }
+            val pipedAttempt: suspend () -> ResolvedStream? = {
+                pipedFallback.resolveBestAudioStream(videoId)?.let { fallback ->
+                    val streamUrl = fallback.url ?: return@let null
+                    val kbps = ((fallback.bitrate ?: 128_000) / 1000).coerceAtLeast(64)
+                    val codec = fallback.codec?.uppercase() ?: fallback.format?.uppercase() ?: "AUDIO"
+                    ResolvedStream(
+                        url = streamUrl,
+                        qualityLabel = "$codec $kbps kbps",
+                        format = fallback.format ?: "m4a",
+                        isPreviewOnly = false,
+                        userAgent = NewPipeExtractorEngine.inferUserAgentFromUrl(streamUrl)
+                    )
+                }
             }
-            return null
+            // Run the extractors concurrently instead of one after another: on mobile networks the
+            // sequential chain regularly ran past its deadline before NewPipe even started.
+            // On a retry the InnerTube URL that just failed is tried last.
+            val ordered = if (isRetry) {
+                listOf(newPipeAttempt, pipedAttempt, innerTubeAttempt)
+            } else {
+                listOf(innerTubeAttempt, newPipeAttempt, pipedAttempt)
+            }
+            return StreamRace.firstByPriority(
+                totalTimeoutMs = 18_000L,
+                graceMs = 800L,
+                candidates = ordered
+            )
         }
 
         // 1. Direct videoId extraction (YouTube Music / Piped)

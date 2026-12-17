@@ -1,7 +1,6 @@
 package com.example.player
 
 import android.content.Context
-import android.media.AudioManager
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -23,7 +22,6 @@ object MelodiPlayerHolder {
 
     @Volatile
     private var exoPlayer: ExoPlayer? = null
-    private var appContext: Context? = null
 
     fun getOrCreate(context: Context): ExoPlayer {
         val existing = exoPlayer
@@ -32,7 +30,6 @@ object MelodiPlayerHolder {
         return synchronized(this) {
             exoPlayer ?: run {
                 val ctx = context.applicationContext
-                appContext = ctx
 
                 val audioAttributes = AudioAttributes.Builder()
                     .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
@@ -64,22 +61,21 @@ object MelodiPlayerHolder {
                     .setMediaSourceFactory(mediaSourceFactory)
                     .setTrackSelector(trackSelector)
                     .setLoadControl(loadControl)
-                    .setAudioAttributes(audioAttributes, false)
+                    // Let ExoPlayer own audio focus: pauses for calls, ducks for navigation
+                    // prompts and resumes afterwards. The old "request focus with a null
+                    // listener + force play()" hack fought the system on real phones.
+                    .setAudioAttributes(audioAttributes, /* handleAudioFocus = */ true)
                     .setHandleAudioBecomingNoisy(true)
+                    // Keep CPU + Wi-Fi awake while streaming with the screen off; without this
+                    // many phones stall the stream a few seconds after the screen turns off.
+                    .setWakeMode(C.WAKE_MODE_NETWORK)
                     .build()
 
                 player.volume = 1.0f
-                requestAudioFocusBestEffort(ctx)
                 AudioFxController.attachToSession(player.audioSessionId)
                 player.addListener(object : Player.Listener {
                     override fun onAudioSessionIdChanged(audioSessionId: Int) {
                         AudioFxController.attachToSession(audioSessionId)
-                    }
-
-                    override fun onIsPlayingChanged(isPlaying: Boolean) {
-                        if (isPlaying) {
-                            appContext?.let { requestAudioFocusBestEffort(it) }
-                        }
                     }
                 })
 
@@ -89,13 +85,8 @@ object MelodiPlayerHolder {
         }
     }
 
-    @Suppress("DEPRECATION")
-    fun requestAudioFocusBestEffort(context: Context) {
-        runCatching {
-            val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
-            am.requestAudioFocus(null, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN)
-        }
-    }
+    /** The live player, or null if it was released (e.g. the playback service was destroyed). */
+    fun currentOrNull(): ExoPlayer? = exoPlayer
 
     fun release() {
         synchronized(this) {

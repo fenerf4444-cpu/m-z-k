@@ -11,7 +11,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 import java.text.Normalizer
 
 /**
@@ -19,10 +18,9 @@ import java.text.Normalizer
  * Strictly enforces FULL-LENGTH audio playback and NEVER falls back to 30-second previews.
  * Resolution order:
  *   1. Native full streams (Local SAF, Navidrome, SoundCloud, Audius, HearThis.at, Internet Archive, JioSaavn, Live Radio)
- *   2. Direct YouTube Music tracks via NewPipeExtractor (+ Invidious/Piped fallback, 6s cap)
- *   3. User's Navidrome/OpenSubsonic library match (if enabled, 3.5s cap)
- *   4. Parallel full-stream resolution across SoundCloud, YouTube Music, JioSaavn, Audius, and HearThis.at (8.5s cap)
- *   5. Invidious + Piped multi-node fallback (4.5s cap)
+ *   2. Direct YouTube Music tracks via InnerTube / NewPipeExtractor (+ Piped fallback, 20s cap)
+ *   3. Concurrent race across Navidrome, YouTube Music, SoundCloud, JioSaavn, Audius, HearThis.at and Piped
+ *      (25s cap, priority order kept with a short grace window). See [StreamRace].
  */
 class ProviderRegistry(
     private val metadataProviders: List<MetadataProvider>,
@@ -35,6 +33,13 @@ class ProviderRegistry(
     private val hearThisProvider: HearThisProvider? = null,
     private val subsonicProvider: SubsonicProvider? = null
 ) {
+    private companion object {
+        const val NATIVE_TIMEOUT_MS = 15_000L
+        const val YTMUSIC_DIRECT_TIMEOUT_MS = 20_000L
+        const val PARALLEL_TIMEOUT_MS = 25_000L
+        const val PRIORITY_GRACE_MS = 1_500L
+    }
+
     suspend fun searchAll(
         query: String,
         enabledProviderIds: Set<String>,
@@ -103,8 +108,8 @@ class ProviderRegistry(
         track: Track,
         enabledProviderIds: Set<String>,
         isRetry: Boolean = false
-    ): ResolvedStream? = withContext(Dispatchers.IO) {
-        // Stage 1: Native direct full-length streams
+    ): ResolvedStream? {
+        // Stage 1: Native direct full-length streams (the track's own provider).
         if (track.sourceType == SourceType.LOCAL_SAF ||
             track.sourceType == SourceType.SUBSONIC ||
             track.sourceType == SourceType.ONLINE_SOUNDCLOUD ||
@@ -114,103 +119,84 @@ class ProviderRegistry(
             track.sourceType == SourceType.ONLINE_JIOSAAVN ||
             track.sourceType == SourceType.LIVE_RADIO
         ) {
-            streamingProviders
+            val native = streamingProviders
                 .firstOrNull { it.id != "piped" && it.id != "ytmusic" && it.canResolve(track) }
-                ?.resolveStream(track)
-                ?.let { return@withContext it }
+            if (native != null) {
+                StreamRace.withDeadline(NATIVE_TIMEOUT_MS) { native.resolveStream(track) }
+                    ?.let { return it }
+            }
 
             if (track.sourceType == SourceType.LOCAL_SAF || track.sourceType == SourceType.LIVE_RADIO) {
-                return@withContext null
+                return null
             }
         }
 
-        // Stage 1b: Direct YouTube Music track via InnerTube / NewPipe (+ Piped fallback)
+        // Stage 1b: Direct YouTube Music track via InnerTube / NewPipe (+ Piped fallback).
+        // Mobile networks + first-time NewPipe player JS download easily exceed a few seconds,
+        // so this gets a generous budget instead of the old 6 s cut-off.
         if (track.sourceType == SourceType.ONLINE_YTMUSIC && ytMusicProvider != null) {
-            withTimeoutOrNull(6_000L) {
-                runCatching { ytMusicProvider.resolveStream(track, isRetry) }.getOrNull()
-            }?.let { return@withContext it }
+            StreamRace.withDeadline(YTMUSIC_DIRECT_TIMEOUT_MS) {
+                ytMusicProvider.resolveStream(track, isRetry)
+            }?.let { return it }
         }
 
-        // Stage 2a: User's own Navidrome/OpenSubsonic library match
-        if ("subsonic" in enabledProviderIds && subsonicProvider != null) {
-            val navidromeResolved = withTimeoutOrNull(3_500L) {
-                val navidromeMatch = runCatching {
-                    subsonicProvider.searchTracks("${track.title} ${track.artist}", limit = 5)
+        // Stage 2: Race every enabled full-length source; best-priority success wins.
+        val candidates = buildList<suspend () -> ResolvedStream?> {
+            if ("subsonic" in enabledProviderIds && subsonicProvider != null) {
+                add {
+                    val match = subsonicProvider.searchTracks("${track.title} ${track.artist}", limit = 5)
                         .firstOrNull { matchesTrackTokens(it, track) }
-                }.getOrNull()
-                if (navidromeMatch != null) subsonicProvider.resolveStream(navidromeMatch) else null
+                    match?.let { subsonicProvider.resolveStream(it) }
+                }
             }
-            if (navidromeResolved != null) return@withContext navidromeResolved
+            if ("ytmusic" in enabledProviderIds && ytMusicProvider != null &&
+                track.sourceType != SourceType.ONLINE_YTMUSIC
+            ) {
+                add { ytMusicProvider.resolveStream(track, isRetry) }
+            }
+            if ("soundcloud" in enabledProviderIds && soundCloudProvider != null &&
+                track.sourceType != SourceType.ONLINE_SOUNDCLOUD
+            ) {
+                add { soundCloudProvider.findAndResolveMatch(track, ::matchesTrackTokens) }
+            }
+            if ("jiosaavn" in enabledProviderIds && jioSaavnProvider != null &&
+                track.sourceType != SourceType.ONLINE_JIOSAAVN
+            ) {
+                add {
+                    val match = jioSaavnProvider.searchTracks("${track.title} ${track.artist}", limit = 5)
+                        .firstOrNull { matchesTrackTokens(it, track) }
+                    match?.let { jioSaavnProvider.resolveStream(it) }
+                }
+            }
+            if ("audius" in enabledProviderIds && audiusProvider != null &&
+                track.sourceType != SourceType.ONLINE_AUDIUS
+            ) {
+                add {
+                    val match = audiusProvider.searchTracks("${track.title} ${track.artist}", limit = 5)
+                        .firstOrNull { matchesTrackTokens(it, track) }
+                    match?.let { audiusProvider.resolveStream(it) }
+                }
+            }
+            if (("hearthis" in enabledProviderIds || "audius" in enabledProviderIds) &&
+                hearThisProvider != null &&
+                track.sourceType != SourceType.ONLINE_HEARTHIS
+            ) {
+                add {
+                    val match = hearThisProvider.searchTracks("${track.title} ${track.artist}", limit = 5)
+                        .firstOrNull { matchesTrackTokens(it, track) }
+                    match?.let { hearThisProvider.resolveStream(it) }
+                }
+            }
+            if ("piped" in enabledProviderIds && pipedProvider != null) {
+                add { pipedProvider.resolveStream(track) }
+            }
         }
 
-        // Stage 2b: Parallel full-stream resolution across SoundCloud, YouTube Music, JioSaavn, Audius, HearThis
-        val parallelResolved = withTimeoutOrNull(8_500L) {
-            val scJob = async {
-                if ("soundcloud" in enabledProviderIds && soundCloudProvider != null &&
-                    track.sourceType != SourceType.ONLINE_SOUNDCLOUD
-                ) {
-                    runCatching {
-                        soundCloudProvider.findAndResolveMatch(track, ::matchesTrackTokens)
-                    }.getOrNull()
-                } else null
-            }
-            val ytmJob = async {
-                if ("ytmusic" in enabledProviderIds && ytMusicProvider != null &&
-                    track.sourceType != SourceType.ONLINE_YTMUSIC
-                ) {
-                    withTimeoutOrNull(5_000L) {
-                        runCatching { ytMusicProvider.resolveStream(track, isRetry) }.getOrNull()
-                    }
-                } else null
-            }
-            val saavnJob = async {
-                if ("jiosaavn" in enabledProviderIds && jioSaavnProvider != null &&
-                    track.sourceType != SourceType.ONLINE_JIOSAAVN
-                ) {
-                    val match = runCatching {
-                        jioSaavnProvider.searchTracks("${track.title} ${track.artist}", limit = 5)
-                            .firstOrNull { matchesTrackTokens(it, track) }
-                    }.getOrNull()
-                    if (match != null) jioSaavnProvider.resolveStream(match) else null
-                } else null
-            }
-            val audiusJob = async {
-                if ("audius" in enabledProviderIds && audiusProvider != null &&
-                    track.sourceType != SourceType.ONLINE_AUDIUS
-                ) {
-                    val match = runCatching {
-                        audiusProvider.searchTracks("${track.title} ${track.artist}", limit = 5)
-                            .firstOrNull { matchesTrackTokens(it, track) }
-                    }.getOrNull()
-                    if (match != null) audiusProvider.resolveStream(match) else null
-                } else null
-            }
-            val hearThisJob = async {
-                if (("hearthis" in enabledProviderIds || "audius" in enabledProviderIds) &&
-                    hearThisProvider != null &&
-                    track.sourceType != SourceType.ONLINE_HEARTHIS
-                ) {
-                    val match = runCatching {
-                        hearThisProvider.searchTracks("${track.title} ${track.artist}", limit = 5)
-                            .firstOrNull { matchesTrackTokens(it, track) }
-                    }.getOrNull()
-                    if (match != null) hearThisProvider.resolveStream(match) else null
-                } else null
-            }
-
-            scJob.await() ?: ytmJob.await() ?: saavnJob.await() ?: audiusJob.await() ?: hearThisJob.await()
-        }
-        if (parallelResolved != null) return@withContext parallelResolved
-
-        // Stage 2c: Concurrent Invidious + Piped multi-instance fallback
-        if ("piped" in enabledProviderIds && pipedProvider != null) {
-            val resolvedPiped = withTimeoutOrNull(4_500L) {
-                runCatching { pipedProvider.resolveStream(track) }.getOrNull()
-            }
-            if (resolvedPiped != null) return@withContext resolvedPiped
-        }
-
-        null
+        return StreamRace.firstByPriority(
+            totalTimeoutMs = PARALLEL_TIMEOUT_MS,
+            graceMs = PRIORITY_GRACE_MS,
+            candidates = candidates
+        )
     }
 
     internal fun matchesTrackTokens(candidate: Track, target: Track): Boolean {
