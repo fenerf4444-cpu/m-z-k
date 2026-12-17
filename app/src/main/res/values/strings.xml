@@ -1,0 +1,31 @@
+<resources>
+    <string name="app_name">Melodi</string>
+    <string name="nav_home">Ana Sayfa</string>
+    <string name="nav_search">Ara</string>
+    <string name="nav_library">Kitaplığın</string>
+    <string name="nav_providers">Kaynaklar</string>
+    <string name="greeting_morning">Günaydın</string>
+    <string name="greeting_afternoon">İyi Günler</string>
+    <string name="greeting_evening">İyi Akşamlar</string>
+    <string name="greeting_night">İyi Geceler</string>
+    <string name="section_quick_picks">Hızlı Seçimler</string>
+    <string name="section_turkish_focus">Türkçe Müzik Odağı</string>
+    <string name="section_world_mix">Dünya Listeleri</string>
+    <string name="section_recently_played">Son Çalınanlar</string>
+    <string name="section_made_for_you">Senin İçin Derlendi</string>
+    <string name="section_genres">Türlere Göz At</string>
+    <string name="search_hint">Sanatçı, şarkı veya albüm ara…</string>
+    <string name="filter_all">Tümü</string>
+    <string name="filter_turkish">Türkçe</string>
+    <string name="filter_world">Dünya</string>
+    <string name="filter_local">Yerel</string>
+    <string name="filter_subsonic">Subsonic</string>
+    <string name="liked_songs">Beğenilen Şarkılar</string>
+    <string name="create_playlist">Yeni Çalma Listesi</string>
+    <string name="scan_device_audio">Cihazdaki Müzikleri Tara</string>
+    <string name="subsonic_settings_title">OpenSubsonic / Navidrome Sunucusu</string>
+    <string name="now_playing">Şimdi Çalınıyor</string>
+    <string name="queue_title">Çalma Sırası</string>
+    <string name="lyrics_title">Şarkı Sözleri</string>
+    <string name="provider_settings_title">Modüler Sağlayıcılar</string>
+</resources>

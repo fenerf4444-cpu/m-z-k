@@ -1,0 +1,6 @@
+{
+  "name": "Melodi",
+  "description": "Turkish and global music streaming app with modular metadata and audio providers, local and OpenSubsonic library support, and a Spotify-style dark interface.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

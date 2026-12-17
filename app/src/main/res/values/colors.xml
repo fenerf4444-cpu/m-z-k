@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="melodi_bg">#121212</color>
+    <color name="melodi_surface">#1E1E1E</color>
+    <color name="melodi_primary">#1DB954</color>
+</resources>
