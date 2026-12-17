@@ -66,6 +66,13 @@ android {
     buildConfig = true
   }
   testOptions { unitTests { isIncludeAndroidResources = true } }
+  // Guard Android 6.0 (minSdk 23) support: any call to an API newer than minSdk without a
+  // version check fails `lintDebug` (run in CI).
+  lint {
+    checkOnly += "NewApi"
+    abortOnError = true
+    checkReleaseBuilds = false
+  }
   dependenciesInfo {
     includeInApk = false
     includeInBundle = true
