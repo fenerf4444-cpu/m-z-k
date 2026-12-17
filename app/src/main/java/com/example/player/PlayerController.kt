@@ -93,6 +93,7 @@ class PlayerController(
     /** Called when the UI becomes visible: refresh state immediately. */
     fun connect() {
         val p = ensurePlayer()
+        if (_state.value.currentTrack != null) ensurePlaybackServiceRunning()
         syncFromPlayer(p)
         startProgressLoop()
     }
@@ -261,6 +262,10 @@ class PlayerController(
             lastSkippedSegmentEndMs = -1L
         }
         bufferingStartedAtMs = 0L
+        // Start the MediaSession service now, while the request comes from a visible UI.
+        // Resolution can take many seconds; if the user backgrounds the app meanwhile,
+        // Android 8+ would refuse a plain startService() issued after resolving.
+        ensurePlaybackServiceRunning()
 
         resolveJob?.cancel()
         resolveJob = scope.launch {
@@ -294,7 +299,7 @@ class PlayerController(
             lastResolvedUrl = resolved.url
 
             val p = ensurePlayer()
-            ensurePlaybackServiceRunning()
+            ensurePlaybackServiceRunning() // no-op if already started below
 
             val metadata = MediaMetadata.Builder()
                 .setTitle(track.title)
