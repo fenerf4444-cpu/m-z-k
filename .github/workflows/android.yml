@@ -10,6 +10,9 @@ concurrency:
   group: android-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -44,6 +47,19 @@ jobs:
           name: melodi-debug-apk
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
+
+      # Stable download link for phones: Releases -> "debug-latest" -> melodi-debug.apk
+      - name: Publish APK as pre-release
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp app/build/outputs/apk/debug/*.apk melodi-debug.apk
+          gh release delete debug-latest --yes --cleanup-tag || true
+          gh release create debug-latest melodi-debug.apk \
+            --prerelease --target "${{ github.sha }}" \
+            --title "Melodi debug APK (${GITHUB_REF_NAME})" \
+            --notes "Otomatik derleme: ${{ github.sha }}. Telefona kurmak için melodi-debug.apk dosyasını indirin."
 
       - name: Unit tests
         run: ./gradlew --no-configuration-cache testDebugUnitTest
