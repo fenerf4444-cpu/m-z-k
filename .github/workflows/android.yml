@@ -27,13 +27,14 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
-      # The debug signing config expects ./debug.keystore (it is git-ignored).
+      # debug.keystore is committed so every build has the same key and updates install
+      # over the previous build. This only creates one if it is missing.
       - name: Create debug keystore
         run: |
           if [ ! -f debug.keystore ]; then
             keytool -genkeypair -v -keystore debug.keystore -storepass android \
               -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 \
-              -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+              -sigalg SHA256withRSA -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
           fi
 
       - name: Build debug APK
