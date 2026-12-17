@@ -12,22 +12,23 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import java.text.Normalizer
 
 /**
  * Spotube / Nuclear Multi-Source Resolution Engine:
  * Strictly enforces FULL-LENGTH audio playback and NEVER falls back to 30-second previews.
  * Resolution order:
- *   1. Native full streams (Local SAF, Navidrome, Audius, HearThis.at, Internet Archive, JioSaavn, Live Radio)
- *   2. Direct YouTube Music tracks via NewPipeExtractor (+ Invidious/Piped fallback, 8s cap)
- *   3. User's Navidrome/OpenSubsonic library match (if enabled, 4s cap)
- *   4. On-device NewPipeExtractor (YouTube / YTMusic) for catalog tracks (8s cap)
- *   5. Concurrent Invidious + Piped multi-node fallback (5.5s cap)
- *   6. Parallel JioSaavn (320 kbps) + Audius + HearThis.at full-stream fallback (6s cap)
+ *   1. Native full streams (Local SAF, Navidrome, SoundCloud, Audius, HearThis.at, Internet Archive, JioSaavn, Live Radio)
+ *   2. Direct YouTube Music tracks via NewPipeExtractor (+ Invidious/Piped fallback, 6s cap)
+ *   3. User's Navidrome/OpenSubsonic library match (if enabled, 3.5s cap)
+ *   4. Parallel full-stream resolution across SoundCloud, YouTube Music, JioSaavn, Audius, and HearThis.at (8.5s cap)
+ *   5. Invidious + Piped multi-node fallback (4.5s cap)
  */
 class ProviderRegistry(
     private val metadataProviders: List<MetadataProvider>,
     private val streamingProviders: List<StreamingProvider>,
     private val ytMusicProvider: YouTubeMusicProvider? = null,
+    private val soundCloudProvider: SoundCloudProvider? = null,
     private val pipedProvider: PipedStreamingProvider? = null,
     private val jioSaavnProvider: JioSaavnProvider? = null,
     private val audiusProvider: AudiusProvider? = null,
@@ -43,7 +44,7 @@ class ProviderRegistry(
         val results = active.map { provider ->
             async { runCatching { provider.searchTracks(query, limitPerProvider) }.getOrDefault(emptyList()) }
         }.awaitAll().flatten()
-        results.distinctBy { "${it.title.lowercase()}_${it.artist.lowercase()}_${it.sourceType}" }
+        results.distinctBy { "${foldDiacritics(it.title)}_${foldDiacritics(it.artist)}_${it.sourceType}" }
     }
 
     suspend fun getFeaturedTurkish(enabledProviderIds: Set<String>): List<Track> =
@@ -53,7 +54,7 @@ class ProviderRegistry(
                 .map { p -> async { runCatching { p.getFeaturedTurkish(24) }.getOrDefault(emptyList()) } }
                 .awaitAll()
                 .flatten()
-                .distinctBy { "${it.title.lowercase()}_${it.artist.lowercase()}" }
+                .distinctBy { "${foldDiacritics(it.title)}_${foldDiacritics(it.artist)}" }
             prioritizeDirectStreams(all)
         }
 
@@ -64,13 +65,14 @@ class ProviderRegistry(
                 .map { p -> async { runCatching { p.getFeaturedGlobal(25) }.getOrDefault(emptyList()) } }
                 .awaitAll()
                 .flatten()
-                .distinctBy { "${it.title.lowercase()}_${it.artist.lowercase()}" }
+                .distinctBy { "${foldDiacritics(it.title)}_${foldDiacritics(it.artist)}" }
             prioritizeDirectStreams(all)
         }
 
     private fun prioritizeDirectStreams(tracks: List<Track>): List<Track> {
         val (direct, catalog) = tracks.partition {
-            it.sourceType == SourceType.ONLINE_AUDIUS ||
+            it.sourceType == SourceType.ONLINE_SOUNDCLOUD ||
+                it.sourceType == SourceType.ONLINE_AUDIUS ||
                 it.sourceType == SourceType.ONLINE_HEARTHIS ||
                 it.sourceType == SourceType.ONLINE_JIOSAAVN ||
                 it.sourceType == SourceType.ONLINE_ARCHIVE ||
@@ -89,7 +91,7 @@ class ProviderRegistry(
             .map { p -> async { runCatching { p.getByGenre(genreQuery, countryCode, 30) }.getOrDefault(emptyList()) } }
             .awaitAll()
             .flatten()
-            .distinctBy { "${it.title.lowercase()}_${it.artist.lowercase()}" }
+            .distinctBy { "${foldDiacritics(it.title)}_${foldDiacritics(it.artist)}" }
         prioritizeDirectStreams(all)
     }
 
@@ -105,6 +107,7 @@ class ProviderRegistry(
         // Stage 1: Native direct full-length streams
         if (track.sourceType == SourceType.LOCAL_SAF ||
             track.sourceType == SourceType.SUBSONIC ||
+            track.sourceType == SourceType.ONLINE_SOUNDCLOUD ||
             track.sourceType == SourceType.ONLINE_AUDIUS ||
             track.sourceType == SourceType.ONLINE_HEARTHIS ||
             track.sourceType == SourceType.ONLINE_ARCHIVE ||
@@ -123,14 +126,14 @@ class ProviderRegistry(
 
         // Stage 1b: Direct YouTube Music track via InnerTube / NewPipe (+ Piped fallback)
         if (track.sourceType == SourceType.ONLINE_YTMUSIC && ytMusicProvider != null) {
-            withTimeoutOrNull(8_000L) {
+            withTimeoutOrNull(6_000L) {
                 runCatching { ytMusicProvider.resolveStream(track, isRetry) }.getOrNull()
             }?.let { return@withContext it }
         }
 
         // Stage 2a: User's own Navidrome/OpenSubsonic library match
         if ("subsonic" in enabledProviderIds && subsonicProvider != null) {
-            val navidromeResolved = withTimeoutOrNull(4_000L) {
+            val navidromeResolved = withTimeoutOrNull(3_500L) {
                 val navidromeMatch = runCatching {
                     subsonicProvider.searchTracks("${track.title} ${track.artist}", limit = 5)
                         .firstOrNull { matchesTrackTokens(it, track) }
@@ -140,26 +143,26 @@ class ProviderRegistry(
             if (navidromeResolved != null) return@withContext navidromeResolved
         }
 
-        // Stage 2b: On-device NewPipeExtractor / InnerTube for catalog or fallback tracks
-        if ("ytmusic" in enabledProviderIds && ytMusicProvider != null &&
-            track.sourceType != SourceType.ONLINE_YTMUSIC
-        ) {
-            val resolvedYtm = withTimeoutOrNull(8_000L) {
-                runCatching { ytMusicProvider.resolveStream(track, isRetry) }.getOrNull()
+        // Stage 2b: Parallel full-stream resolution across SoundCloud, YouTube Music, JioSaavn, Audius, HearThis
+        val parallelResolved = withTimeoutOrNull(8_500L) {
+            val scJob = async {
+                if ("soundcloud" in enabledProviderIds && soundCloudProvider != null &&
+                    track.sourceType != SourceType.ONLINE_SOUNDCLOUD
+                ) {
+                    runCatching {
+                        soundCloudProvider.findAndResolveMatch(track, ::matchesTrackTokens)
+                    }.getOrNull()
+                } else null
             }
-            if (resolvedYtm != null) return@withContext resolvedYtm
-        }
-
-        // Stage 2c: Concurrent Invidious + Piped multi-instance fallback
-        if ("piped" in enabledProviderIds && pipedProvider != null) {
-            val resolvedPiped = withTimeoutOrNull(5_500L) {
-                runCatching { pipedProvider.resolveStream(track) }.getOrNull()
+            val ytmJob = async {
+                if ("ytmusic" in enabledProviderIds && ytMusicProvider != null &&
+                    track.sourceType != SourceType.ONLINE_YTMUSIC
+                ) {
+                    withTimeoutOrNull(5_000L) {
+                        runCatching { ytMusicProvider.resolveStream(track, isRetry) }.getOrNull()
+                    }
+                } else null
             }
-            if (resolvedPiped != null) return@withContext resolvedPiped
-        }
-
-        // Stage 2d/2e/2f: Parallel full-stream mirror search across JioSaavn, Audius, and HearThis.at
-        withTimeoutOrNull(6_000L) {
             val saavnJob = async {
                 if ("jiosaavn" in enabledProviderIds && jioSaavnProvider != null &&
                     track.sourceType != SourceType.ONLINE_JIOSAAVN
@@ -195,8 +198,19 @@ class ProviderRegistry(
                 } else null
             }
 
-            saavnJob.await() ?: audiusJob.await() ?: hearThisJob.await()
+            scJob.await() ?: ytmJob.await() ?: saavnJob.await() ?: audiusJob.await() ?: hearThisJob.await()
         }
+        if (parallelResolved != null) return@withContext parallelResolved
+
+        // Stage 2c: Concurrent Invidious + Piped multi-instance fallback
+        if ("piped" in enabledProviderIds && pipedProvider != null) {
+            val resolvedPiped = withTimeoutOrNull(4_500L) {
+                runCatching { pipedProvider.resolveStream(track) }.getOrNull()
+            }
+            if (resolvedPiped != null) return@withContext resolvedPiped
+        }
+
+        null
     }
 
     internal fun matchesTrackTokens(candidate: Track, target: Track): Boolean {
@@ -204,13 +218,16 @@ class ProviderRegistry(
         val cleanCandTitle = normalizeTitle(candidate.title)
         if (cleanTargetTitle.isBlank() || cleanCandTitle.isBlank()) return false
 
+        val compactTargetTitle = cleanTargetTitle.replace(" ", "")
+        val compactCandTitle = cleanCandTitle.replace(" ", "")
         val titleDirectMatch = cleanCandTitle.contains(cleanTargetTitle) ||
-            cleanTargetTitle.contains(cleanCandTitle)
+            cleanTargetTitle.contains(cleanCandTitle) ||
+            (compactTargetTitle.length >= 4 && compactCandTitle.contains(compactTargetTitle))
 
-        val targetArtistTokens = target.artist.lowercase()
+        val targetArtistTokens = foldDiacritics(target.artist)
             .split(Regex("""[\s,&•\-/]+"""))
             .filter { it.length >= 3 }
-        val candCombined = "${candidate.title} ${candidate.artist}".lowercase()
+        val candCombined = foldDiacritics("${candidate.title} ${candidate.artist}")
         val artistMatches = targetArtistTokens.any { token -> candCombined.contains(token) }
 
         return if (titleDirectMatch && artistMatches) {
@@ -223,11 +240,32 @@ class ProviderRegistry(
     }
 
     private fun normalizeTitle(raw: String): String {
-        return raw.lowercase()
+        val stripped = raw
             .replace(Regex("""\([^)]*\)|\[[^]]*]"""), " ")
-            .replace(Regex("""[^\p{L}\p{N}\s]"""), " ")
+        return foldDiacritics(stripped)
+            .replace(Regex("""[^a-z0-9\s]"""), " ")
             .replace(Regex("""\s+"""), " ")
             .trim()
+    }
+
+    private fun foldDiacritics(raw: String): String {
+        val turkishFolded = raw
+            .replace('İ', 'i')
+            .replace('I', 'i')
+            .replace('ı', 'i')
+            .replace('Ğ', 'g')
+            .replace('ğ', 'g')
+            .replace('Ü', 'u')
+            .replace('ü', 'u')
+            .replace('Ş', 's')
+            .replace('ş', 's')
+            .replace('Ö', 'o')
+            .replace('ö', 'o')
+            .replace('Ç', 'c')
+            .replace('ç', 'c')
+            .lowercase()
+        val decomposed = Normalizer.normalize(turkishFolded, Normalizer.Form.NFD)
+        return decomposed.replace(Regex("""\p{Mn}+"""), "")
     }
 }
 

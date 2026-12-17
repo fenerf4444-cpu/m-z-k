@@ -15,6 +15,7 @@ import com.example.data.provider.LocalSafScanner
 import com.example.data.provider.LrcParser
 import com.example.data.provider.ProviderRegistry
 import com.example.data.provider.RadioBrowserProvider
+import com.example.data.provider.SoundCloudProvider
 import com.example.data.provider.YouTubeMusicProvider
 import com.example.data.remote.LyricsApiService
 import com.example.data.remote.MultiSourceLyricsClient
@@ -51,6 +52,7 @@ class MusicRepository(
     private val lyricsApi: LyricsApiService,
     private val jioSaavnProvider: JioSaavnProvider? = null,
     private val ytMusicProvider: YouTubeMusicProvider? = null,
+    private val soundCloudProvider: SoundCloudProvider? = null,
     private val sponsorBlockClient: SponsorBlockClient? = null,
     private val searchSuggestionsClient: SearchSuggestionsClient? = null,
     private val multiLyricsClient: MultiSourceLyricsClient? = null
@@ -121,6 +123,12 @@ class MusicRepository(
     suspend fun getYouTubeGlobalPlaylists(): List<RemoteCollection> =
         ytMusicProvider?.getGlobalPlaylists() ?: emptyList()
 
+    suspend fun getSoundCloudTurkishPlaylists(): List<RemoteCollection> =
+        soundCloudProvider?.getTurkishPlaylists() ?: emptyList()
+
+    suspend fun getSoundCloudGlobalPlaylists(): List<RemoteCollection> =
+        soundCloudProvider?.getGlobalPlaylists() ?: emptyList()
+
     suspend fun getSearchSuggestions(query: String): List<String> =
         searchSuggestionsClient?.getSuggestions(query, limit = 8) ?: emptyList()
 
@@ -179,6 +187,9 @@ class MusicRepository(
             }
             RemoteCollectionType.YTMUSIC_PLAYLIST -> {
                 ytMusicProvider?.getPlaylistTracks(collection.id, collection.region) ?: emptyList()
+            }
+            RemoteCollectionType.SOUNDCLOUD_PLAYLIST -> {
+                soundCloudProvider?.getPlaylistTracks(collection.id, collection.region) ?: emptyList()
             }
             RemoteCollectionType.AUDIUS_PLAYLIST -> audiusProvider.getPlaylistTracks(collection.id)
             RemoteCollectionType.ARCHIVE_ITEM -> archiveProvider.getItemTracks(collection.id, collection.region)

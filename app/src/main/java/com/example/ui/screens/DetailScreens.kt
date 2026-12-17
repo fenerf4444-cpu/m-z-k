@@ -78,6 +78,7 @@ fun TrackCollectionDetailScreen(
     isPlaying: Boolean,
     onBack: () -> Unit,
     onPlayTrack: (Track, List<Track>) -> Unit,
+    onPlayPlaylist: ((Track, List<Track>) -> Unit)? = null,
     onToggleLike: (Track) -> Unit,
     onMoreTrackClick: (Track) -> Unit,
     onEditPlaylist: ((String, String) -> Unit)? = null,
@@ -271,7 +272,9 @@ fun TrackCollectionDetailScreen(
                     horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally)
                 ) {
                     Button(
-                        onClick = { tracks.firstOrNull()?.let { onPlayTrack(it, tracks) } },
+                        onClick = {
+                            tracks.firstOrNull()?.let { (onPlayPlaylist ?: onPlayTrack)(it, tracks) }
+                        },
                         enabled = tracks.isNotEmpty(),
                         colors = ButtonDefaults.buttonColors(containerColor = SpotifyEmerald),
                         shape = CircleShape
@@ -289,7 +292,7 @@ fun TrackCollectionDetailScreen(
                         onClick = {
                             if (tracks.isNotEmpty()) {
                                 val shuffled = tracks.shuffled()
-                                onPlayTrack(shuffled.first(), shuffled)
+                                (onPlayPlaylist ?: onPlayTrack)(shuffled.first(), shuffled)
                             }
                         },
                         enabled = tracks.isNotEmpty(),

@@ -177,6 +177,17 @@ fun ProvidersScreen(
 
         item {
             ProviderToggleCard(
+                icon = Icons.Filled.PlayCircle,
+                title = "SoundCloud (Türkçe & Dünya Listeleri)",
+                subtitle = "Türkçe pop, rock, rap ve global listelerden tam süre MP3/AAC ses akışı",
+                checked = "soundcloud" in providersState.enabledProviders,
+                onCheckedChange = { onToggleProvider("soundcloud", it) },
+                tag = "toggle_provider_soundcloud"
+            )
+        }
+
+        item {
+            ProviderToggleCard(
                 icon = Icons.Filled.Album,
                 title = "Deezer Katalog & Editoryal Listeler",
                 subtitle = "Gerçek Türkçe & Dünya listeleri, albümler ve sanatçı katalogları",

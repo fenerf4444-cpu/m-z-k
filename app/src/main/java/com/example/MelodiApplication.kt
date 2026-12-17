@@ -15,6 +15,7 @@ import com.example.data.provider.LocalSafScanner
 import com.example.data.provider.PipedStreamingProvider
 import com.example.data.provider.ProviderRegistry
 import com.example.data.provider.RadioBrowserProvider
+import com.example.data.provider.SoundCloudProvider
 import com.example.data.provider.SubsonicProvider
 import com.example.data.provider.YouTubeMusicProvider
 import com.example.data.remote.NetworkModule
@@ -62,6 +63,7 @@ class MelodiApplication : Application(), ImageLoaderFactory {
             newPipeEngine = NetworkModule.newPipeEngine,
             pipedFallback = NetworkModule.pipedClient
         )
+        val soundCloudProvider = SoundCloudProvider(NetworkModule.okHttpClient, NetworkModule.streamProbe, NetworkModule.moshi)
         val jioSaavnProvider = JioSaavnProvider(NetworkModule.okHttpClient, NetworkModule.streamProbe)
         val audiusProvider = AudiusProvider(NetworkModule.okHttpClient, NetworkModule.moshi, NetworkModule.streamProbe)
         val hearThisProvider = HearThisProvider(NetworkModule.okHttpClient, NetworkModule.streamProbe, NetworkModule.moshi)
@@ -73,14 +75,15 @@ class MelodiApplication : Application(), ImageLoaderFactory {
 
         val registry = ProviderRegistry(
             metadataProviders = listOf(
-                ytMusicProvider, deezerProvider, itunesProvider,
+                ytMusicProvider, soundCloudProvider, deezerProvider, itunesProvider,
                 jioSaavnProvider, audiusProvider, hearThisProvider, archiveProvider, pipedProvider, subsonicProvider
             ),
             streamingProviders = listOf(
-                localScanner, subsonicProvider, radioProvider,
+                localScanner, subsonicProvider, radioProvider, soundCloudProvider,
                 jioSaavnProvider, audiusProvider, hearThisProvider, archiveProvider, ytMusicProvider, pipedProvider
             ),
             ytMusicProvider = ytMusicProvider,
+            soundCloudProvider = soundCloudProvider,
             pipedProvider = pipedProvider,
             jioSaavnProvider = jioSaavnProvider,
             audiusProvider = audiusProvider,
@@ -101,6 +104,7 @@ class MelodiApplication : Application(), ImageLoaderFactory {
             lyricsApi = NetworkModule.lyricsApi,
             jioSaavnProvider = jioSaavnProvider,
             ytMusicProvider = ytMusicProvider,
+            soundCloudProvider = soundCloudProvider,
             sponsorBlockClient = NetworkModule.sponsorBlockClient,
             searchSuggestionsClient = NetworkModule.searchSuggestionsClient,
             multiLyricsClient = NetworkModule.multiSourceLyricsClient

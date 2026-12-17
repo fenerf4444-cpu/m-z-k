@@ -7,6 +7,7 @@ enum class SourceType(val label: String, val badge: String) {
     ONLINE_JIOSAAVN("JioSaavn", "320 kbps"),
     ONLINE_AUDIUS("Audius", "320 kbps"),
     ONLINE_HEARTHIS("HearThis.at", "HearThis"),
+    ONLINE_SOUNDCLOUD("SoundCloud", "SoundCloud"),
     ONLINE_PIPED("Piped / Invidious", "Piped"),
     ONLINE_ARCHIVE("Internet Archive", "Archive"),
     LIVE_RADIO("Canlı Radyo", "Canlı"),
@@ -42,6 +43,7 @@ data class Playlist(
 enum class RemoteCollectionType {
     DEEZER_PLAYLIST,
     DEEZER_ALBUM,
+    SOUNDCLOUD_PLAYLIST,
     YTMUSIC_PLAYLIST,
     AUDIUS_PLAYLIST,
     ARCHIVE_ITEM,

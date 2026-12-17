@@ -451,6 +451,9 @@ private fun MelodiAppRoot(viewModel: MusicViewModel) {
                                 isPlaying = playbackState.isPlaying,
                                 onBack = { navController.popBackStack() },
                                 onPlayTrack = viewModel::playTrack,
+                                onPlayPlaylist = { tr, list ->
+                                    viewModel.playTrack(tr, list, autoSkipUnavailable = true)
+                                },
                                 onToggleLike = viewModel::toggleLike,
                                 onMoreTrackClick = { trackForPlaylistSheet = it },
                                 onEditPlaylist = { newName, newDesc ->
@@ -479,6 +482,9 @@ private fun MelodiAppRoot(viewModel: MusicViewModel) {
                                 isPlaying = playbackState.isPlaying,
                                 onBack = { navController.popBackStack() },
                                 onPlayTrack = viewModel::playTrack,
+                                onPlayPlaylist = { tr, list ->
+                                    viewModel.playTrack(tr, list, autoSkipUnavailable = true)
+                                },
                                 onToggleLike = viewModel::toggleLike,
                                 onMoreTrackClick = { trackForPlaylistSheet = it }
                             )
@@ -498,6 +504,9 @@ private fun MelodiAppRoot(viewModel: MusicViewModel) {
                                 isPlaying = playbackState.isPlaying,
                                 onBack = { navController.popBackStack() },
                                 onPlayTrack = viewModel::playTrack,
+                                onPlayPlaylist = { tr, list ->
+                                    viewModel.playTrack(tr, list, autoSkipUnavailable = true)
+                                },
                                 onToggleLike = viewModel::toggleLike,
                                 onMoreTrackClick = { trackForPlaylistSheet = it }
                             )

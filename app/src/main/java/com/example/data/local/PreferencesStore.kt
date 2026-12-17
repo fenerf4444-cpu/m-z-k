@@ -30,17 +30,17 @@ class PreferencesStore(private val context: Context) {
         val PROVIDERS_SCHEMA_VERSION = intPreferencesKey("providers_schema_version")
     }
 
-    private val currentProvidersSchema = 3
+    private val currentProvidersSchema = 4
 
     private val defaultProviders = setOf(
-        "deezer", "itunes", "ytmusic", "jiosaavn", "audius", "hearthis", "piped", "archive"
+        "deezer", "itunes", "ytmusic", "jiosaavn", "audius", "hearthis", "soundcloud", "piped", "archive"
     )
 
     val enabledProvidersFlow: Flow<Set<String>> = context.melodiDataStore.data.map { prefs ->
         val stored = prefs[Keys.ENABLED_PROVIDERS] ?: defaultProviders
         val schema = prefs[Keys.PROVIDERS_SCHEMA_VERSION] ?: 1
         if (schema < currentProvidersSchema) {
-            stored + setOf("ytmusic", "jiosaavn", "archive", "hearthis")
+            stored + setOf("ytmusic", "jiosaavn", "archive", "hearthis", "soundcloud")
         } else {
             stored
         }
@@ -80,7 +80,7 @@ class PreferencesStore(private val context: Context) {
         context.melodiDataStore.edit { prefs ->
             val current = (prefs[Keys.ENABLED_PROVIDERS] ?: defaultProviders).toMutableSet()
             if ((prefs[Keys.PROVIDERS_SCHEMA_VERSION] ?: 1) < currentProvidersSchema) {
-                current.addAll(setOf("ytmusic", "jiosaavn", "archive", "hearthis"))
+                current.addAll(setOf("ytmusic", "jiosaavn", "archive", "hearthis", "soundcloud"))
                 prefs[Keys.PROVIDERS_SCHEMA_VERSION] = currentProvidersSchema
             }
             if (enabled) current.add(providerId) else current.remove(providerId)

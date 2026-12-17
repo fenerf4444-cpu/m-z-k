@@ -8,6 +8,7 @@ import com.example.data.provider.JioSaavnDecryptor
 import com.example.data.provider.LrcParser
 import com.example.data.provider.ProviderRegistry
 import com.example.data.provider.RadioBrowserProvider
+import com.example.data.provider.SoundCloudProvider
 import com.example.data.remote.MultiSourceLyricsClient
 import com.example.data.remote.NewPipeExtractorEngine
 import com.example.data.remote.SearchSuggestionsClient
@@ -380,5 +381,119 @@ class MelodiProviderTest {
 
         assertTrue(registry.matchesTrackTokens(goodCandidate, target))
         assertFalse(registry.matchesTrackTokens(unrelatedCandidate, target))
+    }
+
+    @Test
+    fun providerRegistry_matchesTurkishDiacriticAndAsciiVariants() {
+        val registry = ProviderRegistry(emptyList(), emptyList())
+        val deezerTarget = Track(
+            id = "dz_tr_1",
+            title = "Senden Daha Güzel",
+            artist = "Duman",
+            sourceType = SourceType.ONLINE_DEEZER
+        )
+        val scAsciiCandidate = Track(
+            id = "sc_1",
+            title = "Duman - Senden Daha Guzel",
+            artist = "TurkRock",
+            sourceType = SourceType.ONLINE_SOUNDCLOUD,
+            isFullStream = true
+        )
+        val izelTarget = Track(
+            id = "dz_tr_2",
+            title = "Işıklı Yol",
+            artist = "İzel",
+            sourceType = SourceType.ONLINE_DEEZER
+        )
+        val izelCandidate = Track(
+            id = "sc_2",
+            title = "Isikli Yol",
+            artist = "Izel",
+            sourceType = SourceType.ONLINE_SOUNDCLOUD,
+            isFullStream = true
+        )
+
+        assertTrue(registry.matchesTrackTokens(scAsciiCandidate, deezerTarget))
+        assertTrue(registry.matchesTrackTokens(izelCandidate, izelTarget))
+    }
+
+    @Test
+    fun soundCloudProvider_filtersSnipAndEncryptedAndKeepsFullTracks() {
+        val json = """
+            {
+              "collection": [
+                {
+                  "id": 1001,
+                  "title": "Işıklı Yol",
+                  "duration": 252128,
+                  "full_duration": 252229,
+                  "genre": "Pop",
+                  "policy": "ALLOW",
+                  "user": {"username": "İzel"},
+                  "media": {
+                    "transcodings": [
+                      {
+                        "url": "https://api-v2.soundcloud.com/media/1001/enc",
+                        "preset": "abr_sq",
+                        "format": {"protocol": "encrypted-hls", "mime_type": "application/vnd.apple.mpegurl"}
+                      },
+                      {
+                        "url": "https://api-v2.soundcloud.com/media/1001/hls",
+                        "preset": "aac_160k",
+                        "format": {"protocol": "hls", "mime_type": "audio/mp4"}
+                      },
+                      {
+                        "url": "https://api-v2.soundcloud.com/media/1001/prog",
+                        "preset": "mp3_1_0",
+                        "format": {"protocol": "progressive", "mime_type": "audio/mpeg"}
+                      }
+                    ]
+                  }
+                },
+                {
+                  "id": 1002,
+                  "title": "Preview Only Snip",
+                  "duration": 30000,
+                  "full_duration": 210000,
+                  "policy": "SNIP",
+                  "user": {"username": "Artist"},
+                  "media": {
+                    "transcodings": [
+                      {
+                        "url": "https://api-v2.soundcloud.com/media/1002/prog",
+                        "preset": "mp3_1_0",
+                        "format": {"protocol": "progressive", "mime_type": "audio/mpeg"}
+                      }
+                    ]
+                  }
+                },
+                {
+                  "id": 1003,
+                  "title": "Encrypted Only",
+                  "duration": 200000,
+                  "full_duration": 200000,
+                  "policy": "ALLOW",
+                  "user": {"username": "Artist"},
+                  "media": {
+                    "transcodings": [
+                      {
+                        "url": "https://api-v2.soundcloud.com/media/1003/enc",
+                        "preset": "abr_sq",
+                        "format": {"protocol": "encrypted-hls", "mime_type": "application/vnd.apple.mpegurl"}
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val provider = SoundCloudProvider(OkHttpClient())
+        val tracks = provider.parseSearchTracksJson(json, region = "TR", limit = 10)
+        assertEquals(1, tracks.size)
+        assertEquals("sc_1001", tracks[0].id)
+        assertEquals(SourceType.ONLINE_SOUNDCLOUD, tracks[0].sourceType)
+        assertEquals("https://api-v2.soundcloud.com/media/1001/prog", tracks[0].streamUrl)
+        assertTrue(tracks[0].isFullStream)
     }
 }

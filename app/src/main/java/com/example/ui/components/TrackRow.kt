@@ -186,7 +186,7 @@ fun SourceBadge(sourceType: SourceType) {
     val bgColor = when (sourceType) {
         SourceType.ONLINE_YTMUSIC, SourceType.ONLINE_JIOSAAVN,
         SourceType.ONLINE_AUDIUS, SourceType.ONLINE_HEARTHIS,
-        SourceType.ONLINE_PIPED -> SpotifyEmerald.copy(alpha = 0.18f)
+        SourceType.ONLINE_SOUNDCLOUD, SourceType.ONLINE_PIPED -> SpotifyEmerald.copy(alpha = 0.18f)
         SourceType.LOCAL_SAF, SourceType.ONLINE_ARCHIVE -> AnatolianAmber.copy(alpha = 0.18f)
         SourceType.SUBSONIC -> SpotifyEmerald.copy(alpha = 0.24f)
         SourceType.LIVE_RADIO -> com.example.ui.theme.CrimsonAccent.copy(alpha = 0.22f)
@@ -195,7 +195,7 @@ fun SourceBadge(sourceType: SourceType) {
     val fgColor = when (sourceType) {
         SourceType.ONLINE_YTMUSIC, SourceType.ONLINE_JIOSAAVN,
         SourceType.ONLINE_AUDIUS, SourceType.ONLINE_HEARTHIS,
-        SourceType.ONLINE_PIPED, SourceType.SUBSONIC -> SpotifyEmerald
+        SourceType.ONLINE_SOUNDCLOUD, SourceType.ONLINE_PIPED, SourceType.SUBSONIC -> SpotifyEmerald
         SourceType.LOCAL_SAF, SourceType.ONLINE_ARCHIVE -> AnatolianAmber
         SourceType.LIVE_RADIO -> com.example.ui.theme.CrimsonAccent
         SourceType.ONLINE_DEEZER, SourceType.ONLINE_ITUNES -> TextSecondary

@@ -42,6 +42,7 @@ enum class HomeFilter(val label: String) {
 
 enum class SearchSourceFilter(val label: String) {
     ALL("Tümü"),
+    SOUNDCLOUD("SoundCloud"),
     YTMUSIC("YouTube Music"),
     JIOSAAVN("JioSaavn (320k)"),
     PIPED("Piped / Invidious"),
@@ -97,7 +98,7 @@ data class LibraryUiState(
 
 data class ProvidersUiState(
     val enabledProviders: Set<String> = setOf(
-        "deezer", "itunes", "ytmusic", "jiosaavn", "audius", "hearthis", "piped", "archive"
+        "soundcloud", "deezer", "itunes", "ytmusic", "jiosaavn", "audius", "hearthis", "piped", "archive"
     ),
     val subsonicConfig: SubsonicConfig = SubsonicConfig(),
     val turkishPriority: Boolean = true,
@@ -212,6 +213,8 @@ class MusicViewModel(
             val ytmGlobalDeferred = async { runCatching { repository.getYouTubeMusicGlobalHits() }.getOrDefault(emptyList()) }
             val ytmTrPlDeferred = async { runCatching { repository.getYouTubeTurkishPlaylists() }.getOrDefault(emptyList()) }
             val ytmGlobalPlDeferred = async { runCatching { repository.getYouTubeGlobalPlaylists() }.getOrDefault(emptyList()) }
+            val scTrPlDeferred = async { runCatching { repository.getSoundCloudTurkishPlaylists() }.getOrDefault(emptyList()) }
+            val scGlobalPlDeferred = async { runCatching { repository.getSoundCloudGlobalPlaylists() }.getOrDefault(emptyList()) }
             val trPlaylistsDeferred = async { runCatching { repository.getTurkishEditorialPlaylists() }.getOrDefault(emptyList()) }
             val globalPlaylistsDeferred = async { runCatching { repository.getGlobalEditorialPlaylists() }.getOrDefault(emptyList()) }
             val albumsDeferred = async { runCatching { repository.getTrendingAlbums() }.getOrDefault(emptyList()) }
@@ -230,8 +233,12 @@ class MusicViewModel(
             val ytmGlobal = ytmGlobalDeferred.await()
             val ytmTrPl = ytmTrPlDeferred.await()
             val ytmGlobalPl = ytmGlobalPlDeferred.await()
-            val trPlaylists = trPlaylistsDeferred.await()
-            val globalPlaylists = globalPlaylistsDeferred.await()
+            val scTrPl = scTrPlDeferred.await()
+            val scGlobalPl = scGlobalPlDeferred.await()
+            val dzTrPlaylists = trPlaylistsDeferred.await()
+            val dzGlobalPlaylists = globalPlaylistsDeferred.await()
+            val trPlaylists = interleaveCollections(scTrPl, dzTrPlaylists)
+            val globalPlaylists = interleaveCollections(scGlobalPl, dzGlobalPlaylists)
             val albums = albumsDeferred.await()
             val audiusPlaylists = audiusPlaylistsDeferred.await()
             val archiveCollections = archiveCollectionsDeferred.await()
@@ -267,6 +274,25 @@ class MusicViewModel(
                 )
             }
         }
+    }
+
+    private fun interleaveCollections(
+        primary: List<RemoteCollection>,
+        secondary: List<RemoteCollection>
+    ): List<RemoteCollection> {
+        if (primary.isEmpty()) return secondary
+        if (secondary.isEmpty()) return primary
+        val merged = mutableListOf<RemoteCollection>()
+        // Lead with first 2 directly-playable SoundCloud playlists, then alternate cleanly
+        val pIter = primary.iterator()
+        val sIter = secondary.iterator()
+        if (pIter.hasNext()) merged.add(pIter.next())
+        if (pIter.hasNext()) merged.add(pIter.next())
+        while (pIter.hasNext() || sIter.hasNext()) {
+            if (sIter.hasNext()) merged.add(sIter.next())
+            if (pIter.hasNext()) merged.add(pIter.next())
+        }
+        return merged.distinctBy { "${it.type}_${it.id}" }
     }
 
     fun setHomeFilter(filter: HomeFilter) {
@@ -315,6 +341,7 @@ class MusicViewModel(
                         it.album.contains(query, ignoreCase = true)
                 }
             }
+            SearchSourceFilter.SOUNDCLOUD -> repository.searchTracks(query, overrideProviders = setOf("soundcloud"))
             SearchSourceFilter.YTMUSIC -> repository.searchTracks(query, overrideProviders = setOf("ytmusic"))
             SearchSourceFilter.JIOSAAVN -> repository.searchTracks(query, overrideProviders = setOf("jiosaavn"))
             SearchSourceFilter.PIPED -> repository.searchTracks(query, overrideProviders = setOf("piped"))
@@ -379,8 +406,12 @@ class MusicViewModel(
         }
     }
 
-    fun playTrack(track: Track, contextQueue: List<Track> = listOf(track)) {
-        playerController.playTrack(track, contextQueue)
+    fun playTrack(
+        track: Track,
+        contextQueue: List<Track> = listOf(track),
+        autoSkipUnavailable: Boolean = false
+    ) {
+        playerController.playTrack(track, contextQueue, autoSkipUnavailable)
     }
 
     fun addToQueue(track: Track) {

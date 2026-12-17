@@ -60,6 +60,8 @@ class PlayerController(
     private var bufferingStartedAtMs: Long = 0L
     private var activeSkipSegments: List<SkipSegment> = emptyList()
     private var lastSkippedSegmentEndMs: Long = -1L
+    private var autoSkipMode: Boolean = false
+    private var consecutiveAutoSkips: Int = 0
 
     private val _state = MutableStateFlow(PlaybackState())
     val state: StateFlow<PlaybackState> = _state.asStateFlow()
@@ -97,7 +99,13 @@ class PlayerController(
         player?.removeListener(playerListener)
     }
 
-    fun playTrack(track: Track, queueContext: List<Track> = listOf(track)) {
+    fun playTrack(
+        track: Track,
+        queueContext: List<Track> = listOf(track),
+        autoSkipUnavailable: Boolean = false
+    ) {
+        autoSkipMode = autoSkipUnavailable
+        consecutiveAutoSkips = 0
         val normalizedQueue = if (queueContext.any { it.id == track.id }) queueContext else listOf(track) + queueContext
         val index = normalizedQueue.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
         _state.update {
@@ -171,6 +179,10 @@ class PlayerController(
     }
 
     fun skipNext() {
+        skipNextInternal(fromAutoAdvance = false)
+    }
+
+    private fun skipNextInternal(fromAutoAdvance: Boolean) {
         val s = _state.value
         if (s.queue.isEmpty()) return
         val nextIndex = when {
@@ -181,7 +193,8 @@ class PlayerController(
             s.repeatMode == RepeatMode.ALL -> 0
             else -> return
         }
-        loadAndPlayIndex(nextIndex)
+        if (!fromAutoAdvance) consecutiveAutoSkips = 0
+        loadAndPlayIndex(nextIndex, isAutoAdvancing = fromAutoAdvance)
     }
 
     fun skipPrevious() {
@@ -227,7 +240,12 @@ class PlayerController(
         }
     }
 
-    private fun loadAndPlayIndex(index: Int, resumePositionMs: Long = 0L, isRetry: Boolean = false) {
+    private fun loadAndPlayIndex(
+        index: Int,
+        resumePositionMs: Long = 0L,
+        isRetry: Boolean = false,
+        isAutoAdvancing: Boolean = false
+    ) {
         val queue = _state.value.queue
         if (index !in queue.indices) return
         val track = queue[index]
@@ -257,11 +275,14 @@ class PlayerController(
             val resolved = repository.resolveStream(track, isRetry = isRetry)
             if (!isActive) return@launch
             if (resolved == null) {
+                if ((autoSkipMode || isAutoAdvancing) && tryAutoSkipUnavailable(index)) {
+                    return@launch
+                }
                 _state.update {
                     it.copy(
                         isBuffering = false,
                         isPlaying = false,
-                        errorMessage = "Bu parça şu an bu ağdan çalınamıyor. Audius, HearThis veya Radyo parçalarını deneyin."
+                        errorMessage = "Bu parça şu an bu ağdan çalınamıyor. Farklı bir liste veya kaynak deneyin."
                     )
                 }
                 return@launch
@@ -328,6 +349,9 @@ class PlayerController(
         val attempts = if (isSameTrack) retryCountForTrack else 0
         if (attempts >= 2) {
             bufferingStartedAtMs = 0L
+            if (autoSkipMode && tryAutoSkipUnavailable(s.currentIndex)) {
+                return
+            }
             _state.update {
                 it.copy(
                     isPlaying = false,
@@ -352,10 +376,26 @@ class PlayerController(
         )
     }
 
+    private fun tryAutoSkipUnavailable(failedIndex: Int): Boolean {
+        val s = _state.value
+        if (s.queue.size <= 1 || consecutiveAutoSkips >= 3) return false
+        val nextIdx = if (failedIndex + 1 < s.queue.size) {
+            failedIndex + 1
+        } else if (s.repeatMode == RepeatMode.ALL) {
+            0
+        } else {
+            return false
+        }
+        consecutiveAutoSkips += 1
+        loadAndPlayIndex(nextIdx, isAutoAdvancing = true)
+        return true
+    }
+
     private val playerListener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             if (isPlaying) {
                 bufferingStartedAtMs = 0L
+                consecutiveAutoSkips = 0
             }
             _state.update {
                 it.copy(
@@ -409,7 +449,7 @@ class PlayerController(
                             p?.seekTo(0L)
                             p?.play()
                         }
-                        else -> skipNext()
+                        else -> skipNextInternal(fromAutoAdvance = true)
                     }
                 }
                 Player.STATE_IDLE -> {
@@ -442,6 +482,9 @@ class PlayerController(
             }
 
             bufferingStartedAtMs = 0L
+            if (autoSkipMode && tryAutoSkipUnavailable(s.currentIndex)) {
+                return
+            }
             _state.update {
                 it.copy(
                     isPlaying = false,
